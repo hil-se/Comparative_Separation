@@ -4,8 +4,10 @@ from .cp import CP, CPResult, DensityBalance
 from .metrics import (
     ClusterInferenceResult,
     CsepResult,
+    PromptPermutationResult,
     comparative_separation_cluster_inference,
     cross_fitted_csep,
+    exact_prompt_permutation,
 )
 from .pairwise import (
     ComparativeSeparationResult,
@@ -23,10 +25,12 @@ __all__ = [
     "ClusterInferenceResult",
     "ComparativeSeparationResult",
     "CsepResult",
+    "PromptPermutationResult",
     "comparative_separation_cluster_inference",
     "comparative_separation_from_scores",
     "conditional_pairwise_reweighing_weights",
     "cross_fitted_csep",
+    "exact_prompt_permutation",
     "pairwise_reweighing_weights",
     "preferred_length_relation",
     "reverse_pairwise_reweighing_weights",

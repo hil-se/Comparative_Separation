@@ -16,7 +16,10 @@ are needed; no GPU or model download is required.
 
 Each section documents its data, commands, and outputs. Saved classification
 and regression tables are included. The HelpSteer2 table is recalculated from
-the eight submitted models' response and pair scores, with checkpoint provenance.
+the eight models' response and pair scores. [Table 10](rlhf/README.md) uses
+an exact prompt-level permutation test that preserves the observed numbers
+of longer- and shorter-preferred responses. The original scores and checkpoint
+manifest are unchanged.
 Refitting stochastic models is distinct from recalculating a saved result.
 
 `real/` and root `cp.py` are retained for compatibility with

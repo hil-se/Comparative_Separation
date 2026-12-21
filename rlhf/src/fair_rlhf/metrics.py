@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import comb
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -28,16 +29,32 @@ class CsepResult:
 
 
 @dataclass(frozen=True)
+class PromptPermutationResult:
+    """Accuracy difference (longer preferred minus shorter preferred) and exact test."""
+
+    n_longer: int
+    n_shorter: int
+    correct_longer: int
+    correct_shorter: int
+    p_value: float
+
+    @property
+    def signed_gap(self) -> float:
+        return self.correct_longer / self.n_longer - self.correct_shorter / self.n_shorter
+
+
+@dataclass(frozen=True)
 class ClusterInferenceResult:
     """Prompt-cluster uncertainty for the comparative-separation gap."""
 
     bootstrap_ci_lower: float
     bootstrap_ci_upper: float
-    randomization_p_value: float
+    randomization_p_value: float | None
     repetitions: int
     valid_bootstrap_repetitions: int
     valid_randomization_repetitions: int
     prompt_clusters: int
+    randomization_method: str
 
 
 def cross_fitted_csep(
@@ -126,6 +143,50 @@ def cross_fitted_csep(
     )
 
 
+def exact_prompt_permutation(
+    correct: ArrayLike,
+    preferred_length: ArrayLike,
+    prompt_ids: ArrayLike,
+) -> PromptPermutationResult:
+    """Exact two-sided test of the directional accuracy gap for one pair per prompt.
+
+    Pass strict preferences, with predicted ties scored as incorrect. A preferred
+    length of +1 means longer, -1 shorter, and 0 excludes an equal-length pair.
+    For i.i.d. eligible prompts, equal group accuracies imply a common Bernoulli
+    success probability. Given the groups and K successes, every placement of
+    those successes has the same probability.
+    """
+    hits = np.asarray(correct).reshape(-1)
+    direction = np.asarray(preferred_length).reshape(-1)
+    prompts = np.asarray(prompt_ids, dtype=object).reshape(-1)
+    _check_lengths(hits, direction, prompts)
+    if not np.isin(hits, (0, 1)).all():
+        raise ValueError("correct must contain only binary indicators")
+    if not np.isin(direction, (-1, 0, 1)).all():
+        raise ValueError("preferred_length must contain only -1, 0 and +1")
+
+    ids = _prompt_ids(prompts[direction != 0])
+    if len(np.unique(ids)) != len(ids):
+        raise ValueError("exact permutation requires one eligible pair per prompt")
+    longer, shorter = direction == 1, direction == -1
+    n_long, n_short = int(longer.sum()), int(shorter.sum())
+    if not n_long or not n_short:
+        raise ValueError("both preferred-length groups are required")
+    x_obs = int(hits[longer].sum())
+    y_obs = int(hits[shorter].sum())
+    n, k = n_long + n_short, x_obs + y_obs
+
+    # Absolute gap = |n*x - n_long*k| / (n_long*n_short). Integer comparisons
+    # include equally extreme outcomes on both sides without roundoff.
+    observed = abs(n * x_obs - n_long * k)
+    tail = sum(
+        comb(n_long, x) * comb(n_short, k - x)
+        for x in range(max(0, k - n_short), min(k, n_long) + 1)
+        if abs(n * x - n_long * k) >= observed
+    )
+    return PromptPermutationResult(n_long, n_short, x_obs, y_obs, tail / comb(n, k))
+
+
 def comparative_separation_cluster_inference(
     left_score: ArrayLike,
     right_score: ArrayLike,
@@ -138,11 +199,10 @@ def comparative_separation_cluster_inference(
     alpha: float = 0.05,
     seed: int = 0,
 ) -> ClusterInferenceResult:
-    """Bootstrap and randomize the separation gap by prompt cluster.
+    """Bootstrap whole prompts and test the gap when each prompt contributes once.
 
-    Bootstrap replicates sample prompt clusters with replacement. The
-    randomization test flips the longer/shorter group for every observation in
-    a prompt together, preserving within-prompt dependence.
+    Seed and repetitions affect only the bootstrap. With repeated eligible
+    prompts, the interval is still available but the exact test is undefined.
     """
 
     if repetitions <= 0:
@@ -152,29 +212,26 @@ def comparative_separation_cluster_inference(
 
     left = _finite_vector(left_score, "left_score")
     right = _finite_vector(right_score, "right_score")
-    labels = np.asarray(preference_label, dtype=int).reshape(-1)
+    labels = _finite_vector(preference_label, "preference_label")
     left_length = _finite_vector(left_token_count, "left_token_count")
     right_length = _finite_vector(right_token_count, "right_token_count")
-    prompt_values = np.asarray(prompt_ids).astype(str).reshape(-1)
+    prompt_values = np.asarray(prompt_ids, dtype=object).reshape(-1)
     _check_lengths(left, right, labels, left_length, right_length, prompt_values)
     if not np.isin(labels, (-1, 1)).all():
         raise ValueError("preference_label must contain only -1 and +1")
-    if np.any(prompt_values == ""):
-        raise ValueError("prompt_ids must not contain empty values")
 
     length_group = preferred_length_relation(left_length, right_length, labels)
     keep = length_group != 0
     correct = (np.sign(left - right).astype(int) == labels)[keep].astype(float)
     length_group = length_group[keep]
-    prompt_values = prompt_values[keep]
-    observed = _difference_in_means(correct, length_group)
+    prompt_values = _prompt_ids(prompt_values[keep])
+    if not (np.any(length_group == 1) and np.any(length_group == -1)):
+        raise ValueError("both preferred-length groups are required")
 
     clusters, inverse = np.unique(prompt_values, return_inverse=True)
     cluster_rows = tuple(np.flatnonzero(inverse == index) for index in range(len(clusters)))
-    bootstrap_rng, randomization_rng = (
-        np.random.default_rng(child)
-        for child in np.random.SeedSequence(seed).spawn(2)
-    )
+    # Keep the original bootstrap stream independent of the exact calculation.
+    bootstrap_rng = np.random.default_rng(np.random.SeedSequence(seed).spawn(1)[0])
 
     bootstrap_values: list[float] = []
     for _ in range(repetitions):
@@ -184,33 +241,25 @@ def comparative_separation_cluster_inference(
         if np.isfinite(value):
             bootstrap_values.append(value)
 
-    randomized_values: list[float] = []
-    for _ in range(repetitions):
-        flips = randomization_rng.choice((-1, 1), size=len(clusters))
-        randomized_group = length_group * flips[inverse]
-        value = _difference_in_means_or_nan(correct, randomized_group)
-        if np.isfinite(value):
-            randomized_values.append(value)
-
     if not bootstrap_values:
         raise ValueError("no valid prompt-cluster bootstrap replicate was produced")
-    if not randomized_values:
-        raise ValueError("no valid prompt-cluster randomization replicate was produced")
 
     bootstrap_array = np.asarray(bootstrap_values, dtype=float)
-    randomization_array = np.asarray(randomized_values, dtype=float)
     lower, upper = np.quantile(bootstrap_array, (alpha / 2, 1 - alpha / 2))
-    p_value = (
-        1.0 + np.count_nonzero(np.abs(randomization_array) >= abs(observed))
-    ) / (len(randomization_array) + 1.0)
+    p_value = None
+    if len(clusters) == len(prompt_values):
+        p_value = exact_prompt_permutation(correct, length_group, prompt_values).p_value
     return ClusterInferenceResult(
         bootstrap_ci_lower=float(lower),
         bootstrap_ci_upper=float(upper),
-        randomization_p_value=float(p_value),
+        randomization_p_value=p_value,
         repetitions=repetitions,
         valid_bootstrap_repetitions=len(bootstrap_values),
-        valid_randomization_repetitions=len(randomized_values),
+        valid_randomization_repetitions=0,
         prompt_clusters=len(clusters),
+        randomization_method=(
+            "exact_fixed_counts" if p_value is not None else "unavailable_repeated_prompts"
+        ),
     )
 
 
@@ -234,14 +283,13 @@ def _group_folds(
     return tuple(result)
 
 
-def _difference_in_means(correct: NDArray[np.float64], group: NDArray[np.int64]) -> float:
-    value = _difference_in_means_or_nan(correct, group)
-    if not np.isfinite(value):
-        raise ValueError(
-            "comparative separation requires both longer-winner and "
-            "shorter-winner pairs"
-        )
-    return float(value)
+def _prompt_ids(values: NDArray[np.object_]) -> NDArray[np.str_]:
+    for value in values:
+        if value is None or not str(value).strip() or (
+            isinstance(value, (float, np.floating)) and not np.isfinite(value)
+        ):
+            raise ValueError("eligible pairs require a prompt ID")
+    return values.astype(str)
 
 
 def _difference_in_means_or_nan(
