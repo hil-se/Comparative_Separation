@@ -1,0 +1,13 @@
+dataset,attribute,fit,P_splits_below_5,P_splits_zero,observed_P,P_exact,R_splits_below_5,R_splits_zero,observed_R,R_exact,agreement_PR,exact_agreement
+compas,sex,None,0,0,1.0,1.0,0,0,1.0,1.0,1.0,1.0
+compas,sex,FairBalance,0,0,0.264,0.265,0,0,0.324,0.297,0.696,0.706
+compas,sex,Reweighing,0,0,0.321,0.297,0,0,0.428,0.4,0.703,0.713
+compas,race,None,0,0,1.0,1.0,0,0,1.0,1.0,1.0,1.0
+compas,race,FairBalance,0,0,0.395,0.383,0,0,0.408,0.393,0.697,0.71
+compas,race,Reweighing,0,0,0.629,0.626,0,0,0.445,0.426,0.614,0.606
+german,age,None,1,0,0.823,0.86,191,1,0.656,0.598,0.711,0.662
+german,age,FairBalance,0,0,0.239,0.253,162,0,0.305,0.238,0.724,0.737
+german,age,Reweighing,60,0,0.243,0.23,338,8,0.374,0.297,0.691,0.705
+german,a9,None,1,0,0.472,0.459,0,0,0.566,0.533,0.73,0.712
+german,a9,FairBalance,0,0,0.16,0.128,0,0,0.294,0.261,0.732,0.761
+german,a9,Reweighing,1,0,0.168,0.145,1,0,0.344,0.296,0.726,0.747

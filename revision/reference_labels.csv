@@ -1,0 +1,25 @@
+model,reference,longer,shorter,correct_longer,correct_shorter,gap_pp
+Regression baseline,direct,416,276,357,180,20.59991638795986
+Regression baseline,direct_common,352,230,307,158,18.520256916996047
+Regression baseline,rating_common,359,223,310,154,17.29267896623655
+Regression FairReweighing,direct,416,276,331,202,6.378901895206235
+Regression FairReweighing,direct_common,352,230,286,173,6.032608695652176
+Regression FairReweighing,rating_common,359,223,288,169,4.438087862398044
+Comparative All,direct,416,276,356,200,13.113154960981044
+Comparative All,direct_common,352,230,309,170,13.87104743083004
+Comparative All,rating_common,359,223,311,165,12.638495072261014
+Comparative q=0,direct,416,276,31,268,-89.64952619843925
+Comparative q=0,direct_common,352,230,25,225,-90.72381422924902
+Comparative q=0,rating_common,359,223,25,218,-90.79405923279664
+Comparative q=0.25,direct,416,276,280,221,-12.76477146042363
+Comparative q=0.25,direct_common,352,230,248,187,-10.849802371541495
+Comparative q=0.25,rating_common,359,223,249,181,-11.806587806188096
+Comparative q=0.5,direct,416,276,320,195,6.270903010033447
+Comparative q=0.5,direct_common,352,230,279,167,6.652667984189719
+Comparative q=0.5,rating_common,359,223,282,163,5.457361629838742
+Comparative q=0.75,direct,416,276,366,160,30.009754738015605
+Comparative q=0.75,direct_common,352,230,314,136,30.07411067193676
+Comparative q=0.75,rating_common,359,223,318,133,28.93813158124836
+Comparative q=1,direct,416,276,406,38,83.82803790412486
+Comparative q=1,direct_common,352,230,344,33,83.3794466403162
+Comparative q=1,rating_common,359,223,350,32,83.14326042694582

@@ -1,6 +1,15 @@
 # Synthetic experiments
 
-From this directory, run:
+Run `python revision/reproduce.py` from the repository root to verify
+[Tables 2 and 3](../revision/tables2_3.csv) and [Table 4](../revision/table4.csv).
+Analytic power uses the quantile for the requested two-sided significance
+level. The legacy 1.96 approximation changes a displayed digit for classifier 1
+at n=1,000 (0.4743 becomes 0.4744). The original simulation seed is unknown.
+A separate multinomial rerun with seed 20261221 is included alongside the
+archived frequencies. See [the revision guide](../revision/README.md#synthetic-classifiers).
+
+To repeat the original stochastic sampling programs, run these commands
+from the simulations directory.
 
 ```sh
 python test0.py

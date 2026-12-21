@@ -28,18 +28,22 @@ def load_compas():
 def load_german():
     column_names = ['status', 'month', 'credit_history',
                     'purpose', 'credit_amount', 'savings', 'employment',
-                    'investment_as_income_percentage', 'sex',
+                    'investment_as_income_percentage', 'a9',
                     'other_debtors', 'residence_since', 'property', 'age',
                     'installment_plans', 'housing', 'number_of_credits',
                     'skill_level', 'people_liable_for', 'telephone',
                     'foreign_worker', 'credit']
     df = pd.read_csv("../data/german.data", sep=' ', header=None, names=column_names)
     # sensitive attribute names
-    A = ["age", "sex"]
+    A = ["age", "a9"]
     # discretize age: x>25
     df["age"] = df["age"].apply(lambda x: 1 if x > 25 else 0)
-    # transform personal_status into sex
-    df["sex"] = df["sex"].apply(lambda x: 1 if x in {"A91", "A93", "A94"} else 0)
+    # Preserve the published A9 partition. Personal status is not a sex label.
+    # See Grömping (2019), sec. 4.2, and the UCI South German Credit erratum.
+    partition = {"A91": 1, "A92": 0, "A93": 1, "A94": 1}
+    if not df["a9"].isin(partition).all():
+        raise ValueError("Missing or unexpected A9 personal-status code")
+    df["a9"] = df["a9"].map(partition)
     # prefer 1 (good credit) as label 1
     df['credit'] = df['credit'].apply(lambda x: 1 if x==1 else 0)
     return df, A
