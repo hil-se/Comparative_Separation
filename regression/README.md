@@ -1,6 +1,13 @@
 # Jira story-point regression
 
-The submitted results are in `result/regression.csv`. To refit the models:
+[Revised Table 9](../revision/table9.csv) uses a seed-0 refit and all 1,703
+unequal-target test pairs. See [the revision guide](../revision/README.md#jira)
+for the saved predictions, encoder pin, fitted heads, issue-level bootstrap and
+optional refit. Run `python revision/reproduce.py` from the repository root.
+
+## Historical analysis
+
+The earlier 65-draw results are in `result/regression.csv`. To refit that protocol
 
 ```sh
 cd regression/src
@@ -14,7 +21,7 @@ included `split_mark` selects the test set; the best training-loss checkpoint
 is loaded. Test loss is logged, not used by the checkpoint/LR callbacks.
 
 New results go to `output/regression.csv`; checkpoints go to `src/checkpoint/`.
-The saved paper table is not overwritten. NumPy's pair-sampling seed is 0;
+The archived table is not overwritten. NumPy's pair-sampling seed is 0;
 the historical fit did not fix TensorFlow's seed, so retraining is stochastic.
 `Isep` is the historical in-sample estimator, not cross-fitted Csep. Both
 cross-group (`pc`, `dc`) and within-group (`pw`, `dw`) contrasts are reported.
