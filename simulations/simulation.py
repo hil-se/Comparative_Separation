@@ -5,6 +5,8 @@ from scipy.stats import norm
 class Simulate:
     def __init__(self, p, alpha = 0.05):
         self.p = p
+        if not 0 < alpha < 1:
+            raise ValueError("alpha must be strictly between 0 and 1")
         self.alpha = alpha
         self.a = ["111", "011", "101", "001", "110", "010", "100", "000"]
         self.true_metrics()
@@ -48,8 +50,8 @@ class Simulate:
         var = w * (1 - w) / nw + v * (1 - v) / nv
         mu = w - v
         z = mu / np.sqrt(var)
-        p = norm.sf(-1.96 - z) - norm.sf(1.96 - z)
-        return p
+        cutoff = norm.isf(self.alpha / 2)
+        return norm.cdf(cutoff - abs(z)) - norm.cdf(-cutoff - abs(z))
 
     def true_metrics(self):
         self.TPR1 = self.p[0] / (self.p[0] + self.p[1])
