@@ -1,0 +1,24 @@
+{
+  "dataset_sha256": "19719a41e7dbcd0305c0a97ec12b2d5156ae06d510d20153bfbde5c78e8446e8",
+  "encoder": "sentence-transformers/all-MiniLM-L6-v2",
+  "encoder_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+  "seed": 0,
+  "train_n": 219,
+  "test_n": 65,
+  "epochs": 600,
+  "batch_size": 32,
+  "optimizer": "Adam defaults",
+  "selection": "lowest training loss (weighted for FR)",
+  "protocol": "The 219 non-test issues form the training set. Test loss was logged only. Both heads selected epoch 600 by training loss.",
+  "packages": {
+    "tensorflow": "2.20.0",
+    "keras": "3.15.1",
+    "numpy": "2.4.6",
+    "pandas": "3.0.6",
+    "scikit-learn": "1.9.1",
+    "sentence-transformers": "6.1.0",
+    "torch": "2.14.0"
+  },
+  "max_sequence_length": 256,
+  "arrays_sha256": "46a2ef672edf8dc0267c8af382af90301b526490d2250b9e211deff6b21404c9"
+}
