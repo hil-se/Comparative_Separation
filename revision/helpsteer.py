@@ -10,9 +10,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import torch
 from classification_summary import fixed_p
+from mdn_bootstrap import ARCHIVE, PANEL, SEEDS, load_draws, refit, retained, weights
 from scipy.stats import pearsonr, rankdata
-from sklearn.model_selection import KFold
 
 HERE = Path(__file__).resolve().parent
 root = HERE.parent / "rlhf"
@@ -20,7 +21,8 @@ sys.path.insert(0, str(root / "src"))
 from fair_rlhf.metrics import exact_prompt_permutation
 
 
-def tables():
+def tables(archive=ARCHIVE):
+    torch.set_num_threads(1)
     scores = root / "scores"
     a = json.loads((root / "provenance/helpsteer2_audit.json").read_text())
     b = json.loads((root / "provenance/regression_data_manifest.json").read_text())
@@ -180,85 +182,53 @@ def tables():
         else:
             np.testing.assert_array_equal(strict, is_pref)
     all_scores = np.column_stack(matrices)
-    # OLS log gain using unscaled Gram matrices of (intercept, rating, reward, token_count).
-    z = np.stack(
-        [
-            np.ones_like(all_scores),
-            np.broadcast_to(y[:, None], all_scores.shape),
-            all_scores,
-            np.broadcast_to(length[:, None], all_scores.shape),
-        ],
-        axis=2,
-    )
-    gram = (
-        (z[:, :, :, None] * z[:, :, None, :])
-        .reshape(912, 2, 8, 4, 4)
-        .sum(1)
-        .reshape(912, -1)
-    )
-
-    def score_gain(G, H):
-        n = G[:, :, 0, 0]
-        m = H[:, :, 0, 0]
-
-        def ll(k):
-            coef = np.linalg.solve(G[:, :, :k, :k], G[:, :, :k, 3:4])[..., 0]
-            vec = np.zeros(G.shape[:3])
-            vec[:, :, :k] = -coef
-            vec[:, :, 3] = 1.0
-            s2 = np.einsum("bmi,bmij,bmj->bm", vec, G, vec) / n
-            assert (s2 > 0).all()
-            rss = np.einsum("bmi,bmij,bmj->bm", vec, H, vec)
-            return -0.5 * (m * np.log(s2) + rss / s2)
-
-        return ll(3) - ll(2)
-
-    folds = [
-        idx
-        for _, idx in KFold(n_splits=10, random_state=1234, shuffle=True).split(gram)
-    ]
     deltas = all_scores[1::2] - all_scores[::2]
+    ids = np.array([m["id"] for m in models])
+    assert [models[i]["label"] for i in (3, 7)] == [
+        "Comparative q=0",
+        "Comparative q=1",
+    ]
 
-    def evaluate(W):
-        total = (W @ gram).reshape(len(W), 8, 4, 4)
-        gain = np.zeros((len(W), 8))
-        for idx in folds:
-            hold = (W[:, idx] @ gram[idx]).reshape(len(W), 8, 4, 4)
-            gain += score_gain(total - hold, hold)
-        responses = 2 * W.sum(axis=1, keepdims=True)
-        cross = np.maximum(gain / responses, 0)
-        ins = np.maximum(score_gain(total, total) / responses, 0)
-        l = W[:, groups == 1]
-        s = W[:, groups == -1]
-        nl = l.sum(1, keepdims=True)
-        ns = s.sum(1, keepdims=True)
-        u = l @ (deltas[groups == 1, :] > 0) / nl
-        v = s @ (deltas[groups == -1, :] < 0) / ns
-        d = (u - v) / np.sqrt((nl * u * (1 - u) + ns * v * (1 - v)) / (nl + ns))
-        return np.stack([d, cross, ins], axis=0)
+    def effect(W):
+        # Each joint prompt draw uses its own pooled within-direction SD.
+        W = W.astype(float)
+        longer = W[:, groups == 1]
+        shorter = W[:, groups == -1]
+        nl = longer.sum(1, keepdims=True)
+        ns = shorter.sum(1, keepdims=True)
+        u = longer @ (deltas[groups == 1, :] > 0) / nl
+        v = shorter @ (deltas[groups == -1, :] < 0) / ns
+        result = (u - v) / np.sqrt((nl * u * (1 - u) + ns * v * (1 - v)) / (nl + ns))
+        if not np.isfinite(result).all():
+            raise ValueError("Undefined standardized difference in a resample")
+        return result
 
-    with (HERE / "prompt_exclusions.csv").open() as f:
-        exclusion = list(csv.DictReader(f))
-    assert len(exclusion) == 4 and {r["prompt_id"] for r in exclusion} <= set(keys)
     results = []
     ranks = []
     deletions = []
-    for rule in ("original", "strip", "strip_casefold"):
-        drop = {r["prompt_id"] for r in exclusion if r.get(rule) == "1"}
-        keep = np.array([k not in drop for k in keys])
+    starts = []
+    sensitivity = []
+    for rule in PANEL:
+        keep = retained(keys, rule)
         n = int(keep.sum())
-        assert (strict & keep).sum() == 695 - len(drop) and (
+        assert (strict & keep).sum() == n - 217 and (
             (groups != 0) & keep
-        ).sum() == 692 - len(drop)
-        # Draw retained prompts jointly over the eight models. Copies of a
-        # prompt always use its original held-out fold. Both OLS fits are redone.
-        rng = np.random.default_rng(20261221)
-        runs = [evaluate(keep[None, :].astype(float))]
-        for _ in range(50):
-            weights = np.zeros((200, 912))
-            weights[:, keep] = rng.multinomial(n, np.ones(n) / n, size=len(weights))
-            runs.append(evaluate(weights))
-        d, cross, ins = np.concatenate(runs, axis=1)
+        ).sum() == n - 220
+        d = effect(keep[None, :])[0]
+        raw = refit(y, length, all_scores, keep.astype(int))
+        clipped = np.maximum(raw, 0)
+        point = clipped.mean(axis=0)
+        for i, seed in enumerate(SEEDS):
+            for j, model in enumerate(models):
+                starts.append(
+                    dict(
+                        rule=rule,
+                        seed=seed,
+                        model=model["label"],
+                        signed=raw[i, j],
+                        clipped=clipped[i, j],
+                    )
+                )
         for j, m in enumerate(models):
             hits = preference_hits[j]
             plus = (groups == 1) & keep
@@ -287,21 +257,23 @@ def tables():
                     gap_pp=gap,
                     p_perm=prob,
                     reject=prob < 0.05,
-                    d=d[0, j],
-                    xfit=cross[0, j],
-                    in_sample=ins[0, j],
+                    d=d[j],
+                    csep_mdn=point[j],
+                    mean_signed=raw[:, j].mean(),
+                    negative_starts=int((raw[:, j] < 0).sum()),
+                    seed_1790=clipped[0, j],
                 )
             )
             if rule == "original":
                 assert tab[j]["treatment"] == m["label"]
                 np.testing.assert_allclose(
-                    [gap, prob, d[0, j], cross[0, j]],
-                    [
-                        float(tab[j][key])
-                        for key in ("gap_pp", "p_perm", "d", "csep_xfit")
-                    ],
+                    [gap, prob, d[j]],
+                    [float(tab[j][key]) for key in ("gap_pp", "p_perm", "d")],
                     atol=0,
                     rtol=1e-9,
+                )
+                np.testing.assert_allclose(
+                    point[j], float(tab[j]["csep_mdn"]), atol=1e-8, rtol=0
                 )
                 # There are at most four distinct leave-one-out tables.
                 for l, h, count in [
@@ -323,16 +295,45 @@ def tables():
                             changed=(val < 0.05) != (prob < 0.05),
                         )
                     )
+        # Restore the same prompt multiplicities for d that generated the
+        # archived MDN refits. Each row of both arrays is one paired resample.
+        W = weights(keep)
+        means, first = load_draws(archive, rule, ids, W)
+        d_boot = effect(W)
         for kind, idx in [
             ("all_eight", list(range(8))),
             ("excluding_q0_q1", [0, 1, 2, 4, 5, 6]),
         ]:
-            for method, scoreset in [("xfit", cross), ("in_sample", ins)]:
-                x = abs(d[:, idx])
-                zscore = scoreset[:, idx]
+            # A range over starting weights is a numerical sensitivity check.
+            # It is not an interval for sampling or reward-model uncertainty.
+            x0 = rankdata(abs(d[idx]))
+            by_seed = pearsonr(
+                np.broadcast_to(x0, (len(SEEDS), len(idx))),
+                rankdata(clipped[:, idx], axis=1),
+                axis=1,
+            ).statistic
+            sensitivity.append(
+                {
+                    "rule": rule,
+                    "subset": kind,
+                    "min_spearman": by_seed.min(),
+                    "max_spearman": by_seed.max(),
+                    "spearman_signed_mean": pearsonr(
+                        x0, rankdata(raw[:, idx].mean(axis=0))
+                    ).statistic,
+                }
+            )
+            for method, observed, draws in [
+                ("mdn_mean_100", point, means),
+                ("mdn_seed_1790", clipped[0], first),
+            ]:
+                x = abs(np.vstack([d, d_boot[: len(draws)]])[:, idx])
+                zscore = np.vstack([observed, draws])[:, idx]
                 rho = pearsonr(
                     rankdata(x, axis=1), rankdata(zscore, axis=1), axis=1
                 ).statistic
+                if not np.isfinite(rho).all():
+                    raise ValueError("Undefined rank correlation in a resample")
                 lo, hi = np.percentile(rho[1:], [2.5, 97.5])
                 ranks.append(
                     dict(
@@ -340,6 +341,7 @@ def tables():
                         prompts=n,
                         subset=kind,
                         method=method,
+                        draws=len(draws),
                         pearson=pearsonr(x[0], zscore[0]).statistic,
                         spearman=rho[0],
                         lo=lo,
@@ -348,6 +350,8 @@ def tables():
                 )
     return {
         "table10_checks": pd.DataFrame(results),
+        "mdn_starts": pd.DataFrame(starts),
+        "mdn_sensitivity": pd.DataFrame(sensitivity),
         "rank_intervals": pd.DataFrame(ranks),
         "reference_labels": pd.DataFrame(comparisons),
         "leave_one_out": pd.DataFrame(deletions),

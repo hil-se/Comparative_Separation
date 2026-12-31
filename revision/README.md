@@ -2,19 +2,21 @@
 
 Run all commands from the repository root. Use Python 3.12 with the
 [analysis requirements](requirements.txt) in an isolated environment. The
-[quick start](../README.md) installs the four packages. The default checks
-need no network, GPU or model library.
+[quick start](../README.md) installs the five packages. The default checks
+use PyTorch on the CPU and need no network or GPU.
 
 ```sh
 python revision/reproduce.py --out reproduced
 ```
 
-The script compares ten result files with their committed values and optionally
+The script compares twelve result files with their committed values and optionally
 writes the recalculations to a **new** directory. Omitting `--out` checks in
 memory. Use standard Python with assertions enabled. Floating-point comparisons
 allow small rounding differences. The prompt tests compare even the smallest
-tail probabilities with zero absolute tolerance. The trainable models are
-held fixed during all resampling analyses.
+tail probabilities with zero absolute tolerance. All resampling analyses hold
+task models fixed. For HelpSteer2 the default run refits the auxiliary
+densities for the point estimates and uses the archived bootstrap estimates
+for the intervals. It may take several minutes on a CPU.
 
 ## Synthetic classifiers
 
@@ -156,14 +158,97 @@ checkpoints and preferred-length definitions.
 * [Reference labels](reference_labels.csv) compare direct preferences with
   the strict rating order on the same 582 eligible pairs. The 692 pairs
   contain 573 agreements, 110 rating ties and nine reversals.
-* [Rank intervals](rank_intervals.csv) relate absolute standardized gaps to
-  linear Gaussian log gains, cross-fitted and in-sample. Use all eight
-  models and then omit q=0 and q=1. For each prompt rule draw 10,000 samples
-  of retained prompts with seed 20261221. Keep the same ten prompt folds
-  (seed 1234), refit the auxiliary regressions with resampling multiplicities
-  and recompute the diagnostic and gaps for all checkpoints together.
-  Negative mean gains are clipped to zero. These intervals describe prompt
-  variation conditional on the chosen checkpoints.
+* [Signed gains](mdn_starts.csv) report the full-minus-restricted mean
+  log score for each prompt rule, initialization and checkpoint. `clipped`
+  is the maximum of this value and zero. [Model results](table10_checks.csv)
+  give their mean after clipping (`csep_mdn`), their signed mean, how many
+  were negative and the clipped value for seed 1790.
+* [Initialization sensitivity](mdn_sensitivity.csv) gives the smallest and
+  largest Spearman correlations across individual starts, plus the
+  correlation with the mean signed gain. These ranges describe numerical
+  sensitivity. [Rank intervals](rank_intervals.csv) quantify sampling
+  variation across prompts, conditional on the checkpoints and starts.
+
+### Reconstruct the prompt bootstrap
+
+The [pointwise method](../rlhf/README.md#pointwise-comparison) uses two
+in-sample MDNs for each checkpoint and start. For the main estimate
+(`mdn_mean_100`), average the 100 zero-floored gains **before** ranking
+checkpoints. We also report the first start alone (`mdn_seed_1790`). The
+six-checkpoint Spearman coefficient varied substantially across starts
+(0.257 to 0.943), so the analysis reports the average and the original
+single-start check. We retain every start regardless of its correlation.
+
+1. Align responses by prompt ID, then token count and response ID. For each
+   rule restart NumPy PCG64 at seed 20261221. Draw prompt multiplicities
+   from a uniform multinomial on the retained prompts with sample size
+   equal to their count (912, 909 or 908). Both responses and any eligible
+   preference travel together across all eight checkpoints.
+2. Recompute the two directional accuracies, the pooled within-direction
+   standard deviation and the signed standardized difference `d`. For every
+   score column, restandardize all variables and refit both MDNs on the
+   resampled rows for 100 epochs with the same starting weights as before.
+3. Across checkpoints, compute Pearson and Spearman correlations between
+   `abs(d)` and the estimated information gain. Repeat after omitting q=0 and
+   q=1. Use average ranks for ties. Report the 2.5th and 97.5th percentiles
+   of Spearman's coefficient as `lo` and `hi`. The primary panel uses 10,000
+   draws, with 2,000 per exclusion rule. The first-start analysis uses
+   10,000 draws per rule, sharing the corresponding draws with the panel.
+
+[mdn_draws.npz](mdn_draws.npz) contains checkpoint IDs, initialization seeds
+and, per rule, the draw-by-checkpoint matrices `_mean` and `_first` plus a
+SHA-256 digest (`_sha256`) of the full 10,000×912 prompt multiplicity matrix
+in row-major, little-endian int32 format. Excluded prompts have count zero.
+The default check regenerates that matrix, verifies the digest and column
+order, and recomputes the paired effects and correlations. It never reads
+a saved correlation as an input.
+
+The PyTorch implementation can check a single draw directly from the
+archived responses. The draw range is zero-based with an exclusive stop.
+A single panel draw refits 1,600 networks. The CPU reference can take a
+few minutes for one draw. For a CUDA device with float64 support, add
+`--device cuda` and choose an initialization `--batch-size` that fits in memory.
+
+```sh
+python revision/mdn_bootstrap.py --rule original --start 0 --stop 1
+```
+
+A full reconstruction refits more than 22 million networks. An optional
+[CBLAS implementation](mdn_cpu.cpp) sums analytic likelihood gradients for
+identical conditioning inputs and uses frequency weights for repeated rows.
+It keeps every score in the likelihood. Use a C++17 compiler, single-threaded
+BLAS and one or more draw workers. Build one of the following libraries locally.
+
+```sh
+# macOS with Accelerate
+clang++ -O3 -std=c++17 -fPIC -shared -framework Accelerate revision/mdn_cpu.cpp -o mdn_cpu.dylib
+export MDN_CPU_LIBRARY="$PWD/mdn_cpu.dylib"
+export VECLIB_MAXIMUM_THREADS=1
+
+# Linux with CBLAS and OpenBLAS development headers
+g++ -O3 -std=c++17 -fPIC -shared revision/mdn_cpu.cpp -o mdn_cpu.so -lopenblas
+export MDN_CPU_LIBRARY="$PWD/mdn_cpu.so"
+export OPENBLAS_NUM_THREADS=1
+```
+
+The unit tests compare the optional library with expanded PyTorch fits
+when `MDN_CPU_LIBRARY` is set. To regenerate **without reading** the
+archived estimates, cache all fits and assemble a new archive. The run
+resumes at missing draws and can take many hours. Use a fresh cache when
+changing the data or algorithm. Omit `--library` and `--jobs` to use PyTorch.
+
+```sh
+python -m unittest discover -s revision -v
+python revision/mdn_bootstrap.py --library "$MDN_CPU_LIBRARY" --jobs 8 --stop 10000 --cache rerun/mdn --no-check
+python revision/mdn_bootstrap.py --cache rerun/mdn --pack rerun/mdn/new_draws.npz
+python revision/reproduce.py --mdn-draws rerun/mdn/new_draws.npz
+```
+
+Dropping `--no-check` also verifies each draw against the released estimates
+at absolute tolerance 1e-8 nats. A fresh archive requires a new filename.
+Checkpoints, reward scores and test assignments remain unchanged throughout.
+
+### Check prompt IDs against the upstream data
 
 Optional public-data verification downloads the three compressed archives
 from [the pinned HelpSteer2 revision](https://huggingface.co/datasets/nvidia/HelpSteer2/tree/990b2711a36180dd19d9c94b8627844866f8982a).
