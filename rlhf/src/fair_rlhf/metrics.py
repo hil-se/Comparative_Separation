@@ -19,7 +19,7 @@ EPS = 1e-12
 
 @dataclass(frozen=True)
 class CsepResult:
-    """Cross-fitted conditional mutual-information estimate."""
+    """Historical Gaussian estimate. Current Table 10 uses mdn.in_sample_csep."""
 
     value: float
     raw_value: float
