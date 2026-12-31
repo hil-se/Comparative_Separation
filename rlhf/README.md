@@ -2,10 +2,10 @@
 
 ## Reproduce Table 10 on a CPU
 
-Run these commands from the repository root with Python 3.11 or 3.12.
+Run these commands from the repository root with Python 3.12.
 
 ```sh
-python -m pip install "numpy>=1.26" "scipy>=1.13" "scikit-learn>=1.5"
+python -m pip install -r revision/requirements.txt
 python rlhf/reproduce_table.py
 python -m unittest discover -s rlhf/tests -v
 ```
@@ -14,12 +14,16 @@ The script verifies all 16 score files against the hashes in `manifest.json`,
 recalculates the eight rows and compares them with
 [`result/helpsteer2_table.csv`](result/helpsteer2_table.csv).
 It writes full-precision values to `rlhf/output/helpsteer2_table.csv`.
-The console rounds values as in the paper. No model download or training is needed.
+The console rounds values as in the paper. The reward models stay fixed.
+The CPU script fits 1,600 small auxiliary densities and requires no model download.
 
 ## What the columns measure
 
-- `csep_xfit` uses 1,824 responses from 912 prompts, with both responses in
-  the same held-out fold (ten folds, seed 1234).
+- `csep_mdn` is the in-sample log gain in nats from adding response length
+  to a model of the conditional density of the reward given helpfulness.
+  Use all 1,824 responses from 912 prompts. Estimate both densities with
+  mixture density networks (MDNs), floor each start's mean gain at zero
+  and average across the 100 matched starts.
 - `preference_accuracy` is a proportion over all 695 strict preferences.
   A tied model score counts as incorrect.
 - `gap_pp` excludes three equal-length pairs. It is 100 times the accuracy
@@ -29,6 +33,35 @@ The console rounds values as in the paper. No model download or training is need
   size `d` uses these same pairs.
 - `p_perm` is the exact two-sided permutation probability for the absolute
   gap, reported separately for each checkpoint without multiplicity adjustment.
+
+## Pointwise comparison
+
+[The reference implementation](src/fair_rlhf/mdn.py) estimates a conditional
+mutual information using scores from one fixed checkpoint at a time. It
+uses the same responses for fitting and evaluation. It does not tune or
+select reward checkpoints. The estimate is sensitive to the fitted
+densities, initialization and zero floor. A zero estimate cannot establish
+conditional independence.
+
+For each variable, subtract its mean and divide by its population standard
+deviation. In one network use rating and a zero input, in the other rating
+and token count. Each network has two 32-unit tanh layers and three Gaussian
+components. The nine outputs describe three logits for the mixture weights,
+three means and three raw scales. The standard deviations are softplus of
+the raw scales plus 0.05. PyTorch generates Xavier-uniform weight matrices
+of shape 2×32, 32×32 and 32×9 in float32 on the CPU. Biases start at zero.
+Fits and scoring use float64. Use the same starting weights for both
+networks and all checkpoints within each seed, 1790 through 1889 inclusive.
+
+Train both networks independently on mean negative log likelihood for
+100 full-batch epochs without validation or early stopping. Use Adam with
+learning rate 0.003, betas 0.9 and 0.999, epsilon 1e-8 and coupled weight
+decay 0.001 on all parameters. Score after the last update. For each
+initialization, subtract the mean log density with rating alone from the
+mean log density with rating and length. The Gaussian normalizing constant
+and scale adjustment for the reward cancel. Clip that difference at zero
+before averaging. The [resampling guide](../revision/README.md#reconstruct-the-prompt-bootstrap)
+describes the prompt intervals and sensitivity results.
 
 ## Fixed-count prompt permutation
 
@@ -52,6 +85,14 @@ pairs, the evaluator reports only the cluster bootstrap interval and returns
 a null permutation value. The Table 10 script rejects such input.
 
 ## Reproducing the earlier analysis
+
+[Revision ec96f99](https://github.com/hil-se/Comparative_Separation/tree/ec96f99db0d161adeea44b47813727530b343265/rlhf)
+reproduces the historical `csep_xfit` field of the original manifest.
+Those Gaussian regressions predicted length. The current `csep_mdn` model
+predicts reward. The two directions target the same conditional mutual
+information in the population but give different fitted estimates. Use
+`result/helpsteer2_table.csv` for the current point estimates.
+
 
 [Revision 0d4aec2](https://github.com/hil-se/Comparative_Separation/tree/0d4aec2f38b0778d106ec3838e3e085f25002d50/rlhf)
 contains the original script and CSV. The unchanged source manifest records
@@ -98,7 +139,7 @@ preserve the historical 200-step composition setting.
 The training source is included under `scripts/` and `src/`. Dataset
 normalization comes from FairRLHF commit `e64eb0e`. The evaluator and
 training helpers come from the source revision in `manifest.json`, with the
-inference change described above.
+fixed-count test and MDN comparison described above.
 These scripts require access to the gated Llama model and a configured
 distributed GPU environment. No checkpoints or access credentials are included.
 

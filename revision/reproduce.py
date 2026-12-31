@@ -43,6 +43,12 @@ def main():
         type=Path,
         help="Verify counts from a new full refit before using them",
     )
+    parser.add_argument(
+        "--mdn-draws",
+        type=Path,
+        default=helpsteer.ARCHIVE,
+        help="Use an independently regenerated archive of MDN bootstrap refits",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("use standard Python without -O to keep data checks enabled")
@@ -51,11 +57,12 @@ def main():
     if args.counts:
         verify_counts(args.counts)
     for producer in (synthetic, classification_summary, jira, helpsteer):
-        tables = (
-            producer.tables(args.counts)
-            if producer is classification_summary and args.counts
-            else producer.tables()
-        )
+        if producer is classification_summary and args.counts:
+            tables = producer.tables(args.counts)
+        elif producer is helpsteer:
+            tables = producer.tables(args.mdn_draws)
+        else:
+            tables = producer.tables()
         for name, df in tables.items():
             filename = name + ".csv"
             if args.out:

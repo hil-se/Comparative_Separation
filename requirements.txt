@@ -4,8 +4,9 @@ scikit-learn>=1.5
 pandas>=2.2
 tensorflow>=2.16
 sentence-transformers>=3.0
-# HelpSteer2 data preparation, model fitting and scoring (not table reproduction)
+# Table 10 uses PyTorch for the auxiliary densities. See revision/requirements.txt.
 torch>=2.4
+# Additional HelpSteer2 data preparation, reward-model fitting and scoring
 transformers>=4.45,<5
 accelerate>=1.0
 datasets>=3.0

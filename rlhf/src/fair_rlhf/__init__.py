@@ -1,6 +1,7 @@
 """Methods used in the Comparative Separation experiments."""
 
 from .cp import CP, CPResult, DensityBalance
+from .mdn import MDNResult, in_sample_csep
 from .metrics import (
     ClusterInferenceResult,
     CsepResult,
@@ -25,6 +26,8 @@ __all__ = [
     "ClusterInferenceResult",
     "ComparativeSeparationResult",
     "CsepResult",
+    "MDNResult",
+    "in_sample_csep",
     "PromptPermutationResult",
     "comparative_separation_cluster_inference",
     "comparative_separation_from_scores",
