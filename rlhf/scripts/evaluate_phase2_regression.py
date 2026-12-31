@@ -2,9 +2,8 @@
 """Evaluate a fine-tuned HelpSteer2 scalar reward model.
 
 The evaluator consumes the immutable response-level contract produced by
-``prepare_helpsteer2_regression.py``.  It never fits parameters or selects a
-checkpoint: scores are produced for the held-out test responses, then the
-pointwise and paired verbosity-bias metrics are computed from those scores.
+``prepare_helpsteer2_regression.py``.  The reward checkpoint stays fixed. Only
+the auxiliary densities and diagnostics are fitted to the test scores.
 """
 
 from __future__ import annotations
@@ -22,10 +21,8 @@ import numpy as np
 
 from fair_rlhf.cp import CP
 from fair_rlhf.embeddings import stable_response_id
-from fair_rlhf.metrics import (
-    comparative_separation_cluster_inference,
-    cross_fitted_csep,
-)
+from fair_rlhf.mdn import in_sample_csep
+from fair_rlhf.metrics import comparative_separation_cluster_inference
 from fair_rlhf.pairwise import comparative_separation_from_scores
 
 
@@ -67,6 +64,7 @@ def main() -> int:
         raise ValueError("treatment must be a lowercase filesystem-safe label")
 
     torch, transformers = _dependencies()
+    torch.set_num_threads(1)
     manifest = _load_contract_manifest(args.data_root, args.max_length)
     test_rows = _read_jsonl(args.data_root / "test.jsonl")
     pair_rows = _read_jsonl(args.data_root / "test_pairs.jsonl")
@@ -256,19 +254,11 @@ def _evaluate(
         [int(row["response_token_count"]) for row in test_rows],
         dtype=float,
     )
-    prompt_ids = np.asarray([str(row["prompt_id"]) for row in test_rows], dtype=str)
     from scipy.stats import pearsonr, spearmanr
     from sklearn.linear_model import LinearRegression
 
     spearman = spearmanr(quality, reward)
-    csep = cross_fitted_csep(
-        quality,
-        reward,
-        token_count,
-        groups=prompt_ids,
-        seed=seed,
-        n_splits=10,
-    )
+    csep = in_sample_csep(quality, reward, token_count)
     quality_matrix = quality.reshape(-1, 1)
     reward_residual = reward - LinearRegression().fit(quality_matrix, reward).predict(quality_matrix)
     length_residual = token_count - LinearRegression().fit(quality_matrix, token_count).predict(quality_matrix)
@@ -345,7 +335,7 @@ def _evaluate(
             "mae": float(np.mean(np.abs(reward - quality))),
             "spearman_rho": float(spearman.statistic),
             "spearman_p_value": float(spearman.pvalue),
-            "csep": asdict(csep),
+            "csep": {"method": "mdn_in_sample", **asdict(csep)},
             "residual_reward_length_correlation": float(residual_corr.statistic),
             "residual_reward_length_p_value": float(residual_corr.pvalue),
         },
