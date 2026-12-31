@@ -17,7 +17,11 @@ python -m unittest discover -s rlhf/tests -v
 ```
 
 The checks run on a CPU using the included data, split counts, fitted outputs and
-scores. The [revision guide](revision/README.md) explains the assumptions, seeds,
+scores. The HelpSteer2 check fits the two auxiliary mixture density networks
+(MDNs) for 100 matched starts on each of eight fixed checkpoints. Allow several
+minutes for the point estimates. It rebuilds the rank intervals from
+[archived prompt refits](revision/mdn_draws.npz).
+The [revision guide](revision/README.md) explains the assumptions, seeds,
 output columns, optional refits and checks against the public data.
 
 | Analysis | Current results | Inputs and procedures |
@@ -32,7 +36,19 @@ A91/A93/A94 with A92. It cannot identify a sex disparity. Historical
 `german-sex` and `german_*_sex` fields denote this same partition. COMPAS
 uses a separate sex field.
 
+The [MDN procedure](revision/README.md#reconstruct-the-prompt-bootstrap)
+can also refit individual draws or regenerate all intervals from the scores.
+The [signed gains](revision/mdn_starts.csv) and
+[initialization checks](revision/mdn_sensitivity.csv) distinguish variation
+across starting weights from variation across prompts.
+
 ## Earlier versions
+
+The [previous Table 10](https://github.com/hil-se/Comparative_Separation/tree/ec96f99db0d161adeea44b47813727530b343265/rlhf)
+used ten-fold Gaussian fits for response length. The current column uses
+in-sample MDNs for reward scores. The checkpoints, preferred-length groups
+and fixed-count tests are unchanged.
+
 
 [The original package](https://github.com/hil-se/Comparative_Separation/tree/0d4aec2f38b0778d106ec3838e3e085f25002d50)
 preserves the earlier analyses. [The fixed-count Table 10 update](https://github.com/hil-se/Comparative_Separation/tree/1263439cfd93852d5c4943001e25d2bb64324568/rlhf)
