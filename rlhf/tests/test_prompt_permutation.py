@@ -72,6 +72,9 @@ class ExactPromptTest(unittest.TestCase):
         self.assertGreater(repeated.valid_bootstrap_repetitions, 0)
 
     def test_saved_models(self):
+        import torch
+
+        torch.set_num_threads(1)
         models = json.loads((ROOT / "manifest.json").read_text())["models"]
         results = [evaluate(model) for model in models]
         check_table(results)
